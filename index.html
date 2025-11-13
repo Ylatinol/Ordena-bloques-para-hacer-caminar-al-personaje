@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Juego: Ordena bloques para hacer caminar al personaje</title>
+<style>
+  body{font-family:system-ui,-apple-system,Segoe UI,Roboto,"Helvetica Neue",Arial;margin:0;background:#f5f7fb;color:#111}
+  .wrap{max-width:1000px;margin:24px auto;padding:16px}
+  header{display:flex;align-items:center;gap:12px}
+  h1{font-size:1.3rem;margin:0}
+  .layout{display:grid;grid-template-columns:320px 1fr;gap:16px;margin-top:12px}
+  .panel{background:white;border-radius:10px;padding:12px;box-shadow:0 6px 20px rgba(20,30,50,0.06)}
+  .palette .block{padding:10px 12px;margin:8px 0;border-radius:8px;background:#eef3ff;border:1px solid #c9d7ff;cursor:grab;user-select:none}
+  .palette .block:active{cursor:grabbing}
+  .workspace{min-height:220px;display:flex;flex-direction:column;gap:12px}
+  .sequence{display:flex;gap:8px;align-items:center}
+  .slot{width:84px;height:54px;border:2px dashed #cbd5e1;border-radius:8px;display:flex;align-items:center;justify-content:center;background:#fafbfd;position:relative}
+  .slot.filled{border-style:solid;background:#fff}
+  .slot .remove{position:absolute;top:2px;right:4px;font-size:12px;cursor:pointer}
+  .controls{display:flex;gap:8px;margin-top:12px;align-items:center}
+  button{padding:8px 12px;border-radius:8px;border:0;background:#2b6cb0;color:white;font-weight:600;cursor:pointer}
+  button.secondary{background:#e2e8f0;color:#111}
+  .stage{height:260px;border-radius:8px;background:linear-gradient(#e6f4ff,#fff);position:relative;overflow:hidden}
+  .ground{position:absolute;left:0;right:0;bottom:0;height:40px;background:#cfe8d6}
+  .character{position:absolute;left:36px;bottom:40px;width:48px;height:64px;background:#ffb86b;border-radius:8px;display:flex;align-items:center;justify-content:center;font-weight:700}
+  .log{font-size:0.9rem;margin-top:8px;color:#334155}
+  small.hint{display:block;margin-top:8px;color:#64748b}
+  @media (max-width:840px){ .layout{grid-template-columns:1fr} .palette{order:2} }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Juego: Ordena bloques para hacer caminar al personaje</h1>
+  </header>
+
+  <div class="layout">
+    <div class="panel palette">
+      <h3>Paleta de bloques</h3>
+      <div class="palette-list" id="palette">
+        <div class="block" draggable="true" data-action="step">🚶 Paso (1)</div>
+        <div class="block" draggable="true" data-action="turn">🔁 Girar 90°</div>
+        <div class="block" draggable="true" data-action="jump">🦘 Saltar</div>
+      </div>
+
+      <div style="margin-top:12px">
+        <h3>Secuencia (arrastra aquí)</h3>
+        <div class="sequence" id="sequence">
+          <!-- Slots -->
+        </div>
+        <div class="controls">
+          <button id="run">▶ Ejecutar</button>
+          <button id="clear" class="secondary">♻ Limpiar</button>
+          <button id="check" class="secondary">✅ Comprobar</button>
+        </div>
+        <small class="hint">Arrastra bloques desde la paleta a los huecos. Máximo 5 pasos.</small>
+        <div class="log" id="log"></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h3>Escenario</h3>
+      <div class="stage" id="stage">
+        <div id="character" class="character">🙂</div>
+        <div class="ground"></div>
+      </div>
+      <p style="margin-top:12px">Objetivo de ejemplo: Mover al personaje hasta la bandera (usa pasos y giros). Puedes adaptar el objetivo según tus actividades.</p>
+    </div>
+  </div>
+</div>
+
+<script>
+  // Config
+  const MAX_SLOTS = 5;
+  const palette = document.getElementById('palette');
+  const seq = document.getElementById('sequence');
+  const runBtn = document.getElementById('run');
+  const clearBtn = document.getElementById('clear');
+  const checkBtn = document.getElementById('check');
+  const log = document.getElementById('log');
+  const character = document.getElementById('character');
+  const stage = document.getElementById('stage');
+
+  // Inicializar huecos
+  for(let i=0;i<MAX_SLOTS;i++){
+    const s = document.createElement('div');
+    s.className = 'slot';
+    s.dataset.index = i;
+    s.addEventListener('dragover', e => e.preventDefault());
+    s.addEventListener('drop', onDropToSlot);
+    s.addEventListener('click', onSlotClick);
+    seq.appendChild(s);
+  }
+
+  // Drag from palette
+  palette.querySelectorAll('.block').forEach(b => {
+    b.addEventListener('dragstart', e => {
+      e.dataTransfer.setData('text/plain', b.dataset.action);
+      e.dataTransfer.setData('text/html', b.outerHTML);
+    });
+  });
+
+  function onDropToSlot(e){
+    e.preventDefault();
+    const action = e.dataTransfer.getData('text/plain');
+    if(!action) return;
+    const slot = e.currentTarget;
+    // if already filled, replace
+    fillSlot(slot, action);
+  }
+
+  function fillSlot(slot, action){
+    slot.innerHTML = ''; // limpio
+    slot.classList.add('filled');
+    const label = document.createElement('div');
+    label.textContent = action === 'step' ? '🚶 Paso' : action === 'turn' ? '🔁 Girar' : '🦘 Saltar';
+    label.style.pointerEvents = 'none';
+    slot.appendChild(label);
+    const remove = document.createElement('div');
+    remove.className = 'remove';
+    remove.innerHTML = '✖';
+    remove.title = 'Quitar bloque';
+    remove.addEventListener('click', (ev) => { ev.stopPropagation(); clearSlot(slot); });
+    slot.appendChild(remove);
+    slot.dataset.action = action;
+  }
+
+  function clearSlot(slot){
+    slot.dataset.action = '';
+    slot.classList.remove('filled');
+    slot.innerHTML = '';
+  }
+
+  function onSlotClick(e){
+    // al hacer click en el hueco vacío, se rellena con la acción seleccionada (si se quiere)
+    const action = e.target.dataset.action;
+    // si está vacío, traer un menú rápido: añadir paso
+    if(!action){
+      fillSlot(e.currentTarget, 'step');
+    }
+  }
+
+  clearBtn.addEventListener('click', ()=>{
+    seq.querySelectorAll('.slot').forEach(s => clearSlot(s));
+    log.textContent = '';
+    resetCharacter();
+  });
+
+  // Ejecutar la secuencia
+  runBtn.addEventListener('click', async ()=>{
+    log.textContent = 'Ejecutando...';
+    runBtn.disabled = true;
+    const actions = Array.from(seq.querySelectorAll('.slot')).map(s => s.dataset.action || null);
+    await executeSequence(actions);
+    runBtn.disabled = false;
+    log.textContent = 'Ejecución finalizada.';
+  });
+
+  checkBtn.addEventListener('click', ()=>{
+    // Ejemplo de comprobación: queremos al menos 3 pasos consecutivos
+    const actions = Array.from(seq.querySelectorAll('.slot')).map(s => s.dataset.action || null);
+    const steps = actions.filter(a=>a==='step').length;
+    if(steps >= 3) log.textContent = '¡Bien! Hay ' + steps + ' pasos. Objetivo cumplido.';
+    else log.textContent = 'Intenta usar más bloques "Paso" (necesitas al menos 3).';
+  });
+
+  function resetCharacter(){
+    character.style.transition = 'none';
+    character.style.left = '36px';
+    character.style.transform = 'rotate(0deg)';
+    // force reflow to apply immediate
+    void character.offsetWidth;
+    character.style.transition = '';
+  }
+
+  async function executeSequence(actions){
+    resetCharacter();
+    const stepPx = 60; // distancia por paso
+    let currentDir = 0; // grados
+    let left = parseInt(getComputedStyle(character).left,10);
+    for(let i=0;i<actions.length;i++){
+      const a = actions[i];
+      if(!a) {
+        await wait(300);
+        continue;
+      }
+      if(a === 'step'){
+        left += Math.round(Math.cos(currentDir*Math.PI/180))*stepPx;
+        // limitar dentro del escenario
+        left = Math.max(10, Math.min(stage.clientWidth - 60, left));
+        character.style.transition = 'left 600ms linear';
+        character.style.left = left + 'px';
+        await wait(650);
+      } else if(a === 'turn'){
+        currentDir = (currentDir + 90) % 360;
+        character.style.transition = 'transform 400ms ease';
+        character.style.transform = 'rotate(' + currentDir + 'deg)';
+        await wait(420);
+      } else if(a === 'jump'){
+        character.style.transition = 'bottom 220ms ease';
+        character.style.bottom = '120px';
+        await wait(240);
+        character.style.bottom = '40px';
+        await wait(240);
+      } else {
+        await wait(300);
+      }
+    }
+  }
+
+  function wait(ms){ return new Promise(r => setTimeout(r, ms)); }
+
+  // Soporte: permitir clonar desde paleta al hacer doble-clic (útil en móviles)
+  palette.addEventListener('dblclick', e=>{
+    const target = e.target.closest('.block');
+    if(!target) return;
+    // busca primer hueco vacío
+    const empty = Array.from(seq.children).find(s => !s.dataset.action);
+    if(empty) fillSlot(empty, target.dataset.action);
+  });
+
+  // Soporte touch: tocar y luego tocar hueco
+  let lastTouchedAction = null;
+  palette.addEventListener('click', e=>{
+    const t = e.target.closest('.block');
+    if(!t) return;
+    lastTouchedAction = t.dataset.action;
+    // highlight
+    palette.querySelectorAll('.block').forEach(b=>b.style.outline='none');
+    t.style.outline = '3px solid rgba(43,108,176,0.12)';
+    setTimeout(()=>{ t.style.outline='none'; }, 900);
+  });
+  seq.addEventListener('click', e=>{
+    const s = e.target.closest('.slot');
+    if(!s) return;
+    if(lastTouchedAction){
+      fillSlot(s, lastTouchedAction);
+      lastTouchedAction = null;
+    }
+  });
+
+  // Inicializar
+  resetCharacter();
+  log.textContent = 'Arrastra bloques a los huecos y pulsa ▶ Ejecutar.';
+</script>
+</body>
+</html>
